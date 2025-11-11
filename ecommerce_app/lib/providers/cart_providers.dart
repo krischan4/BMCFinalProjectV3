@@ -1,8 +1,127 @@
+import 'dart:async';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 
 class CartProvider with ChangeNotifier {
-  final List<CartItem> _items = [];
 
+  final FirebaseAuth _auth = FirebaseAuth.instance;
+  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+  String? _userid;
+  List<CartItem> _items = [];
+  StreamSubscription<User?>? _authSubscription;
+
+      CartProvider() {
+        print('CartProvider created');
+        initializeAuthListener();
+      }
+      void initializeAuthListener() {
+        print('CartProvider auth listener initialized');
+        _authSubscription = _auth.authStateChanges().listen((User? user) {
+      if (user == null) {
+        print('User Logged out, clearing cart');
+        _userid = null;
+        _items = [];
+      } else {
+        print('User Logged in: ${user.uid}, Fetching cart...');
+        _userid = user.uid;
+        _fetchCart();
+      }
+      notifyListeners();
+    });
+  }
+
+  Future<void> _fetchCart() async {
+    if (_userid == null) return;
+
+    try {
+      final doc = await _firestore.collection('userCarts').doc(_userid).get();
+
+      if (doc.exists && doc.data()!['cartItems'] != null) {
+        final List<dynamic> cartData = doc.data()!['cartItems'];
+
+        _items = cartData.map((item) => CartItem.fromJson(item)).toList();
+        print('Cart fetched successfully: ${_items.length} items');
+      } else {
+        _items = [];
+      }
+    } catch (e) {
+      print('Error fetching cart: $e');
+      _items = [];
+    }
+    notifyListeners();
+  }
+
+  Future<void> _saveCart() async {
+    if (_userid == null) return;
+
+    try {
+      final List<Map<String, dynamic>> cartData =
+          _items.map((item) => item.toJson()).toList();
+
+      await _firestore.collection('userCarts').doc(_userid).set({
+        'cartItems': cartData,
+      });
+      print('Cart saved to Firestore');
+    } catch (e) {
+      print('Error saving cart: $e');
+    }
+  }
+
+  void addItem(String id, String name, double price) {
+    var index = _items.indexWhere((item) => item.id == id);
+    if (index != -1) {
+      _items[index].quantity += 1;
+    } else {
+      _items.add(CartItem(id: id, name: name, price: price));
+    }
+    _saveCart();
+    notifyListeners();
+  }
+
+  void removeItem(String id) {
+    _items.removeWhere((item) => item.id == id);
+    _saveCart();
+    notifyListeners();
+  }
+  Future<void> placeOrder() async {
+    if (_userid == null || _items.isEmpty) {
+      throw Exception('Cart is empty or user is not logged in');
+    }
+
+    try {
+      final List<Map<String, dynamic>> cartData = _items.map((item) => item.toJson()).toList();
+      final double total = totalPrice;
+      final int count = itemCount;
+      await _firestore.collection('orders').add({
+        'userId': _userid,
+        'cartItems': cartData,
+        'totalPrice': total,
+        'itemCount': count,
+        'status': 'Pending',
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      await clearCart();
+    } catch (e) {
+      print('Error placing order: $e');
+      throw e;
+    }
+  }
+
+  Future<void> clearCart() async {
+    _items = [];
+    if (_userid != null) {
+      try {
+        await _firestore.collection('userCarts').doc(_userid).set({
+          'cartItems': [],
+        });
+        print('Firestore cart cleared');
+      } catch (e) {
+        print('Error clearing Firestore cart: $e');
+      }
+    }
+    notifyListeners();
+  }
   List<CartItem> get items => _items;
 
   int get itemCount {
@@ -21,20 +140,10 @@ class CartProvider with ChangeNotifier {
     return total;
   }
 
-  void addItem(CartItem item) {
-    var index = _items.indexWhere((existingItem) => existingItem.id == item.id);
-
-    if (index != -1) {
-      _items[index].quantity += item.quantity;
-    } else {
-      _items.add(item);
-    }
-    notifyListeners();
-  }
-
-  void removeItem(String id) {
-    _items.removeWhere((item) => item.id == id);
-    notifyListeners();
+  @override
+  void dispose() {
+    _authSubscription?.cancel();
+    super.dispose();
   }
 }
 
@@ -50,5 +159,22 @@ class CartItem {
     required this.price,
     this.quantity = 1,
   });
+
+  Map<String, dynamic> toJson() {
+    return {
+      'id': id,
+      'name': name,
+      'price': price,
+      'quantity': quantity,
+    };
+}
+  factory CartItem.fromJson(Map<String, dynamic> json) {
+    return CartItem(
+      id: json['id'],
+      name: json['name'],
+      price: json['price'],
+      quantity: json['quantity'],
+    );
+  }
 }
     

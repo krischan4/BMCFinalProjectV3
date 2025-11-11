@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:ecommerce_app/providers/cart_providers.dart';
+import 'package:provider/provider.dart';
 
 
 class ProductDetailScreen extends StatelessWidget{
@@ -81,7 +83,11 @@ class ProductDetailScreen extends StatelessWidget{
                             const SizedBox(height: 30),
                             ElevatedButton.icon(
                               onPressed: () {
-                                print('Product ID to add: $productId');
+                                final cartProvider = Provider.of<CartProvider>(context, listen: false);
+                                cartProvider.addItem(productId, name, price);
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text('$name added to cart')),
+                                );
                               },
                               icon: const Icon(Icons.add_shopping_cart),
                               label: const Text('Add to Cart'),
